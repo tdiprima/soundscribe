@@ -3,7 +3,7 @@ import logging
 import os
 from pathlib import Path
 
-from faster_whisper import WhisperModel
+from faster_whisper import BatchedInferencePipeline, WhisperModel
 from rich.progress import (BarColumn, Progress, TimeElapsedColumn,
                            TimeRemainingColumn)
 from rich_argparse import RichHelpFormatter
@@ -32,9 +32,11 @@ def main():
     compute_type = os.getenv("WHISPER_COMPUTE_TYPE", "int8")
     model = WhisperModel(model_size, device=device, compute_type=compute_type)
 
-    # First pass: get metadata including duration
-    # (fast, doesn't decode audio fully)
-    _, info = model.transcribe(str(audio_path), beam_size=5, without_timestamps=True)
+    # Batching decodes several chunks at once: much faster on CPU, uses more RAM
+    pipeline = BatchedInferencePipeline(model=model)
+
+    # Segments are lazy: the real work happens while looping over them below
+    segments, info = pipeline.transcribe(str(audio_path), beam_size=5, batch_size=8)
 
     total_duration = info.duration  # seconds of audio
 
@@ -52,9 +54,6 @@ def main():
     ) as progress:
 
         task_id = progress.add_task("✨ Transcribing...", total=total_duration)
-
-        # Real transcription
-        segments, _ = model.transcribe(str(audio_path), beam_size=5)
 
         for seg in segments:
             full_segments.append(seg.text)
